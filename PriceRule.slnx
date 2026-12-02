@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PriceRule.Api/PriceRule.Api.csproj" />
+    <Project Path="src/PriceRule.Application/PriceRule.Application.csproj" />
+    <Project Path="src/PriceRule.Domain/PriceRule.Domain.csproj" />
+    <Project Path="src/PriceRule.Infrastructure/PriceRule.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PriceRule.IntegrationTests/PriceRule.IntegrationTests.csproj" />
+    <Project Path="tests/PriceRule.UnitTests/PriceRule.UnitTests.csproj" />
+  </Folder>
+</Solution>
