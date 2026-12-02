@@ -7,8 +7,9 @@ percentage or a fixed amount off for a date range, and are either combinable or 
 endpoint prices a basket for a customer and explains, line by line, which rules applied and why
 the others did not.
 
-Backend only: a .NET 10 minimal API with EF Core and SQLite, split into Domain, Application,
-Infrastructure and Api projects, with xUnit unit and integration tests.
+Backend only: a TypeScript HTTP API on Node.js with Fastify, Drizzle ORM and SQLite
+(better-sqlite3), split into domain, application, infrastructure and api layers, with Vitest
+unit and integration tests.
 
 ## How a price is worked out
 
@@ -116,13 +117,16 @@ unit, with halves rounded away from zero.
 
   Status changes are summarised as "Status changed from X to Y". Entity types are the class names,
   such as `PriceList`, `PriceListEntry`, `Promotion` and `CustomerPrice`.
-- **Domain events**, dispatched after the transaction commits to any registered
-  `IDomainEventHandler<TEvent>`:
+- **Domain events**, published after the transaction commits to any handler registered on the
+  event dispatcher:
   - `PriceListActivated`;
   - `PromotionStarted`;
   - `PromotionEnded`, which says whether the promotion was cancelled.
 
   No handlers are registered yet; they are the hook for the features below.
+- **Concurrency**: every write runs in one SQLite transaction that takes the write lock before it
+  reads, so a rule check and the change it allows cannot be split by another request. Every
+  record also has a version number, and saving a stale copy returns `409 Conflict`.
 - **Lists**: every list endpoint supports filters plus `page` and `pageSize` (max 100). Each
   returns `items`, `page`, `pageSize`, `totalCount`, `totalPages`, `hasPreviousPage` and
   `hasNextPage`.
@@ -161,41 +165,43 @@ and the people who activate or cancel price lists and promotions.
 
 ## Requirements
 
-- .NET 10 SDK (10.0.100 or later)
+- Node.js 22 or later, with npm
 
 ## Build, run and test
 
 From the repository root:
 
 ```bash
-dotnet build
-dotnet test
-dotnet run --project src/PriceRule.Api --launch-profile http
+npm install
+npm run build
+npm test
+npm start
 ```
 
-The API listens on `http://localhost:5086`. On start-up it:
+`npm test` runs the unit and integration tests; `npm run test:unit` and
+`npm run test:integration` run one group, and `npm run typecheck` checks the types of the
+source and the tests. `npm run dev` starts the API from the TypeScript sources without a build.
 
-- applies the EF Core migrations to a SQLite file named `pricerule.db`, created in
-  `src/PriceRule.Api` when started with `dotnet run`;
-- loads the seed data if the database is empty.
+The API listens on `http://localhost:5086`. On start-up it applies the migrations in `drizzle/`
+to a SQLite file named `pricerule.db` in the current folder, then loads the seed data if the
+database is empty, with dates relative to today. Delete the file to start over.
 
-Delete the file to start over. The OpenAPI document is at `http://localhost:5086/openapi/v1.json`.
+Settings are read from environment variables:
 
-Settings in `src/PriceRule.Api/appsettings.json`:
-
-| Setting | Default | Meaning |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `ConnectionStrings:PriceRule` | `Data Source=pricerule.db` | SQLite database file |
-| `Database:ApplyMigrations` | `true` | Apply migrations on start-up |
-| `Database:SeedSampleData` | `true` | Load sample data into an empty database |
-| `PromotionSchedule:Enabled` | `true` | Run the promotion schedule job |
-| `PromotionSchedule:CheckInterval` | `01:00:00` | How often the job runs |
+| `PORT` | `5086` | Port to listen on |
+| `HOST` | `127.0.0.1` | Address to listen on |
+| `DATABASE_PATH` | `pricerule.db` | SQLite database file |
+| `SEED_SAMPLE_DATA` | `true` | Load sample data into an empty database |
+| `PROMOTION_JOB_ENABLED` | `true` | Run the promotion schedule job |
+| `PROMOTION_JOB_INTERVAL_MINUTES` | `60` | How often the job runs, from 1 to 1440 minutes |
+| `LOG_LEVEL` | `info` | Log level (`fatal`, `error`, `warn`, `info`, `debug`) |
 
-To add a migration after changing the model:
+To add a migration after changing `src/infrastructure/persistence/schema.ts`:
 
 ```bash
-dotnet tool restore
-dotnet ef migrations add <Name> -p src/PriceRule.Infrastructure -s src/PriceRule.Api -o Persistence/Migrations
+npm run db:generate
 ```
 
 ## Example requests
@@ -309,13 +315,14 @@ Errors use problem details:
 
 ```
 src/
-  PriceRule.Domain          Catalogue, customers, price lists, promotions, the pricing engine
-  PriceRule.Application     Use cases, validation, paging, DTOs
-  PriceRule.Infrastructure  EF Core context, audit trail, event dispatch, promotion job, migrations, seed data
-  PriceRule.Api             Minimal API endpoints and error mapping
-tests/
-  PriceRule.UnitTests         Domain, pricing and validation rules, no database
-  PriceRule.IntegrationTests  The HTTP API against a real SQLite database, including concurrent requests
+  domain/          Catalogue, customers, price lists, promotions, the pricing engine
+  application/     Use cases, request validation, paging, DTOs, repository ports
+  infrastructure/  Drizzle schema and repositories, change tracking with audit, events, promotion job, seed data
+  api/             Fastify routes, error mapping, settings, server start-up
+drizzle/           Generated SQL migrations
+test/
+  unit/            Domain, pricing and validation rules, no database
+  integration/     The HTTP API against an in-memory SQLite database, including concurrent requests
 ```
 
 The pricing engine lives in plain classes without database access:
@@ -326,8 +333,8 @@ The pricing engine lives in plain classes without database access:
 - `QuoteCalculator` prices a basket;
 - `PromotionScheduler` moves promotions through their statuses.
 
-Endpoints only bind the request and call an application service. Times come from `TimeProvider`,
-so tests use a fake clock.
+Routes only read the request and call an application service. Times come from a `Clock`, so
+tests use a manual clock.
 
 ## License
 
